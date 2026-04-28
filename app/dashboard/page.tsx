@@ -1,0 +1,674 @@
+'use client'
+import { useState, useEffect } from 'react'
+import { useDispatch, useSelector } from 'react-redux'
+import { useRouter } from 'next/navigation'
+import axios from 'axios'
+import toast from 'react-hot-toast'
+import {
+  Users2, Plus, Minus, Trash2, UserPlus, Loader2, X, Search,
+  CheckCircle2, UserCheck, Users, History, Calendar, LogOut,
+  Loader, Check, Zap, TrendingUp
+} from 'lucide-react'
+import { logout } from '@/store/authSlice'
+import { RootState } from '@/store/store'
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_BASE_API
+
+function ConfirmModal({ message, onConfirm, onCancel }: { message: string, onConfirm: () => void, onCancel: () => void }) {
+  return (
+    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(8px)' }}>
+      <div className="rounded-3xl p-8 border max-w-sm w-full animate-scale-in" style={{ background: 'var(--c-card)', borderColor: 'var(--c-border)' }}>
+        <p className="text-center font-semibold mb-8 text-base" style={{ color: 'var(--c-text)' }}>{message}</p>
+        <div className="flex gap-3">
+          <button onClick={onCancel} className="flex-1 py-3 rounded-2xl font-bold text-sm transition-all" style={{ background: 'var(--c-surface)', color: 'var(--c-muted)' }}>
+            Bekor
+          </button>
+          <button onClick={onConfirm} className="flex-1 py-3 rounded-2xl font-bold text-sm text-white transition-all" style={{ background: 'var(--c-red)', boxShadow: '0 4px 20px rgba(225, 112, 85, 0.3)' }}>
+            Tasdiqlash
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function useConfirm() {
+  const [state, setState] = useState<{ message: string, resolve: (v: boolean) => void } | null>(null)
+  const confirm = (message: string): Promise<boolean> => new Promise(resolve => setState({ message, resolve }))
+  const handleConfirm = () => { state?.resolve(true); setState(null) }
+  const handleCancel = () => { state?.resolve(false); setState(null) }
+  const ConfirmUI = state ? <ConfirmModal message={state.message} onConfirm={handleConfirm} onCancel={handleCancel} /> : null
+  return { confirm, ConfirmUI }
+}
+
+export default function DashboardPage() {
+  const router = useRouter()
+  const dispatch = useDispatch()
+  const { confirm, ConfirmUI } = useConfirm()
+  const { user, token: reduxToken } = useSelector((state: RootState) => state.auth)
+  const [groups, setGroups] = useState<any[]>([])
+  const [newGroupName, setNewGroupName] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [btnLoading, setBtnLoading] = useState(false)
+
+  const [showAddModal, setShowAddModal] = useState(false)
+  const [showMembersModal, setShowMembersModal] = useState(false)
+  const [showArchiveModal, setShowArchiveModal] = useState(false)
+  const [showPointModal, setShowPointModal] = useState(false)
+  const [selectedGroup, setSelectedGroup] = useState<any>(null)
+  const [students, setStudents] = useState<any[]>([])
+  const [searchQuery, setSearchQuery] = useState('')
+  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [pointAction, setPointAction] = useState<{ type: 'plus' | 'minus', target: 'group' | 'student', id: number | null }>({ type: 'plus', target: 'group', id: null })
+  const [pointValue, setPointValue] = useState('')
+  const [pointDesc, setPointDesc] = useState('')
+  const [logs, setLogs] = useState<any[]>([])
+  const [logsLoading, setLogsLoading] = useState(false)
+  const [selectedLogIds, setSelectedLogIds] = useState<number[]>([])
+
+  const token = () => reduxToken || (typeof window !== 'undefined' ? localStorage.getItem('token') : null)
+
+  const authHeader = () => ({ Authorization: `Bearer ${token()}` })
+
+  useEffect(() => {
+    const t = token()
+    if (!t) { router.replace('/login'); return }
+    fetchGroups()
+  }, [])
+
+  const fetchGroups = async () => {
+    try {
+      const res = await axios.get(`${API_BASE_URL}/groups`, { headers: authHeader() })
+      setGroups(res.data)
+    } catch {
+      toast.error('Guruhlarni yuklashda xatolik')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleLogout = () => {
+    dispatch(logout())
+    router.replace('/login')
+  }
+
+  const handleCreateGroup = async () => {
+    if (!newGroupName.trim()) return toast.error('Nom kiriting')
+    setBtnLoading(true)
+    try {
+      await axios.post(`${API_BASE_URL}/groups`, { name: newGroupName }, { headers: authHeader() })
+      setNewGroupName('')
+      fetchGroups()
+      toast.success('Guruh yaratildi')
+    } catch {
+      toast.error('Xatolik yuz berdi')
+    } finally {
+      setBtnLoading(false)
+    }
+  }
+
+  const handleDeleteGroup = async (id: number) => {
+    const ok = await confirm("Guruhni o'chirmoqchimisiz?")
+    if (!ok) return
+    try {
+      await axios.delete(`${API_BASE_URL}/groups/${id}`, { headers: authHeader() })
+      fetchGroups()
+      toast.success("Guruh o'chirildi")
+    } catch {
+      toast.error("Guruhda o'quvchilar bo'lishi mumkin")
+    }
+  }
+
+  const handlePointSubmit = async () => {
+    if (!pointValue || Number(pointValue) <= 0) return toast.error('Ball miqdorini kiriting')
+    try {
+      const finalPoints = pointAction.type === 'plus' ? Number(pointValue) : -Number(pointValue)
+      const payload: any = { points: finalPoints, description: pointDesc || "Admin tomonidan o'zgartirildi" }
+      if (pointAction.target === 'group') payload.groupId = pointAction.id
+      else payload.studentId = pointAction.id
+      await axios.post(`${API_BASE_URL}/points/admin/adjust`, payload, { headers: authHeader() })
+      toast.success('Ball yozildi')
+      setShowPointModal(false)
+      setPointValue('')
+      setPointDesc('')
+      fetchGroups()
+      if (showMembersModal) openMembersModal(selectedGroup)
+    } catch {
+      toast.error('Xatolik yuz berdi')
+    }
+  }
+
+  const openArchive = async (group: any) => {
+    setSelectedGroup(group)
+    setShowArchiveModal(true)
+    setLogsLoading(true)
+    setSelectedLogIds([])
+    try {
+      const res = await axios.get(`${API_BASE_URL}/points/logs?groupId=${group.id}`, { headers: authHeader() })
+      setLogs(res.data)
+    } catch {
+      toast.error('Tarixni yuklab bo\'lmadi')
+    } finally {
+      setLogsLoading(false)
+    }
+  }
+
+  const cancelPointLogs = async (ids: number | number[]) => {
+    const targetIds = Array.isArray(ids) ? ids : [ids]
+    if (!targetIds.length) return
+    const ok = await confirm(targetIds.length === 1 ? 'Ushbu ballni bekor qilmoqchimisiz?' : `Tanlangan ${targetIds.length} ta ballni bekor qilmoqchimisiz?`)
+    if (!ok) return
+    try {
+      await Promise.all(targetIds.map(id => axios.delete(`${API_BASE_URL}/points/admin/cancel/${id}`, { headers: authHeader() })))
+      setLogs(prev => prev.filter(l => !targetIds.includes(l.id)))
+      setSelectedLogIds([])
+      fetchGroups()
+      toast.success(targetIds.length === 1 ? 'Ball bekor qilindi' : 'Barcha tanlangan ballar bekor qilindi')
+    } catch {
+      toast.error('Xatolik yuz berdi')
+    }
+  }
+
+  const openAddModal = async (group: any) => {
+    setSelectedGroup(group)
+    setSelectedIds([])
+    setSearchQuery('')
+    try {
+      const res = await axios.get(`${API_BASE_URL}/users`, { headers: authHeader() })
+      setStudents(res.data.filter((u: any) => u.role === 'STUDENT' && !u.groupId))
+      setShowAddModal(true)
+    } catch {
+      toast.error('Yuklashda xatolik')
+    }
+  }
+
+  const handleAssign = async () => {
+    if (!selectedIds.length) return toast.error("O'quvchilarni tanlang")
+    try {
+      await axios.post(`${API_BASE_URL}/groups/${selectedGroup.id}/add-students`, { studentIds: selectedIds }, { headers: authHeader() })
+      toast.success("O'quvchilar qo'shildi")
+      setShowAddModal(false)
+      fetchGroups()
+    } catch {
+      toast.error('Xatolik yuz berdi')
+    }
+  }
+
+  const openMembersModal = async (group: any) => {
+    setSelectedGroup(group)
+    try {
+      const res = await axios.get(`${API_BASE_URL}/groups/${group.id}/students`, { headers: authHeader() })
+      setStudents(res.data)
+      setShowMembersModal(true)
+    } catch {
+      toast.error("A'zolarni yuklashda xatolik")
+    }
+  }
+
+  const handleRemoveFromGroup = async (studentId: number) => {
+    const ok = await confirm("O'quvchini guruhdan chiqarmoqchimisiz?")
+    if (!ok) return
+    try {
+      await axios.post(`${API_BASE_URL}/groups/remove-student`, { studentId }, { headers: authHeader() })
+      setStudents(prev => prev.filter(s => s.id !== studentId))
+      fetchGroups()
+      toast.success("O'quvchi chiqarildi")
+    } catch {
+      toast.error('Xatolik yuz berdi')
+    }
+  }
+
+  const totalPoints = groups.reduce((sum, g) => sum + (g.totalGroupPoints || 0) + (g.totalPoints || 0), 0)
+  const totalStudents = groups.reduce((sum, g) => sum + (g._count?.students || 0), 0)
+
+  if (loading) return (
+    <div className="min-h-screen flex items-center justify-center">
+      <div className="flex flex-col items-center gap-4">
+        <Loader className="animate-spin" size={40} style={{ color: 'var(--c-accent)' }} />
+        <p className="text-sm font-medium" style={{ color: 'var(--c-muted)' }}>Yuklanmoqda...</p>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="min-h-screen">
+      {ConfirmUI}
+
+      {/* Top Nav */}
+      <header className="sticky top-0 z-50 border-b" style={{ background: 'rgba(8, 8, 16, 0.85)', backdropFilter: 'blur(20px)', borderColor: 'var(--c-border)' }}>
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: 'linear-gradient(135deg, var(--c-accent), var(--c-accent2))' }}>
+              <Zap size={16} className="text-white" strokeWidth={2.5} />
+            </div>
+            <span className="font-black text-lg tracking-tight" style={{ fontFamily: 'Syne, sans-serif' }}>EduPanel</span>
+          </div>
+          <div className="flex items-center gap-4">
+            {user && <span className="text-sm font-medium hidden md:block" style={{ color: 'var(--c-muted)' }}>{user.name || user.username}</span>}
+            <button onClick={handleLogout} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all" style={{ background: 'var(--c-surface)', color: 'var(--c-muted)' }}
+              onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = 'var(--c-red)' }}
+              onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = 'var(--c-muted)' }}>
+              <LogOut size={16} /> Chiqish
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-6 py-10">
+        {/* Stats row */}
+        <div className="grid grid-cols-3 gap-4 mb-10">
+          {[
+            { label: 'Guruhlar', value: groups.length, icon: Users2, color: 'var(--c-accent)' },
+            { label: "O'quvchilar", value: totalStudents, icon: Users, color: 'var(--c-accent2)' },
+            { label: 'Jami ballar', value: totalPoints, icon: TrendingUp, color: 'var(--c-gold)' },
+          ].map(({ label, value, icon: Icon, color }) => (
+            <div key={label} className="rounded-2xl p-5 border flex items-center gap-4" style={{ background: 'var(--c-card)', borderColor: 'var(--c-border)' }}>
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: `${color}18` }}>
+                <Icon size={20} style={{ color }} />
+              </div>
+              <div>
+                <p className="text-2xl font-black" style={{ fontFamily: 'Syne, sans-serif' }}>{value}</p>
+                <p className="text-xs font-bold uppercase tracking-widest" style={{ color: 'var(--c-muted)' }}>{label}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Header + Create */}
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-5 mb-8">
+          <div>
+            <h1 className="text-3xl font-black tracking-tight" style={{ fontFamily: 'Syne, sans-serif' }}>Guruhlar</h1>
+            <p className="text-sm mt-1" style={{ color: 'var(--c-muted)' }}>Barcha guruhlarni boshqaring</p>
+          </div>
+          <div className="flex gap-3 w-full md:w-auto rounded-2xl p-2 border" style={{ background: 'var(--c-card)', borderColor: 'var(--c-border)' }}>
+            <input
+              type="text"
+              placeholder="Yangi guruh nomi..."
+              value={newGroupName}
+              onChange={e => setNewGroupName(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && handleCreateGroup()}
+              className="bg-transparent px-4 py-2 w-full md:w-56 outline-none text-sm font-medium"
+              style={{ color: 'var(--c-text)' }}
+            />
+            <button
+              onClick={handleCreateGroup}
+              disabled={btnLoading}
+              className="px-6 py-2.5 rounded-xl text-white text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all active:scale-95"
+              style={{ background: 'linear-gradient(135deg, var(--c-accent), #8b5cf6)', boxShadow: '0 4px 20px rgba(108, 92, 231, 0.3)', opacity: btnLoading ? 0.7 : 1 }}
+            >
+              {btnLoading ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
+              Yaratish
+            </button>
+          </div>
+        </div>
+
+        {/* Groups Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+          {groups.map((group, i) => (
+            <div
+              key={group.id}
+              className="card-hover rounded-3xl p-6 border flex flex-col animate-fade-up"
+              style={{
+                background: 'var(--c-card)',
+                borderColor: 'var(--c-border)',
+                animationDelay: `${i * 60}ms`,
+                animationFillMode: 'both'
+              }}
+              onMouseEnter={e => { (e.currentTarget as HTMLElement).style.borderColor = 'rgba(108,92,231,0.4)' }}
+              onMouseLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--c-border)' }}
+            >
+              {/* Card top */}
+              <div className="flex justify-between items-center mb-5">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: 'var(--c-surface)' }}>
+                    <Users size={18} style={{ color: 'var(--c-muted)' }} />
+                  </div>
+                  <span className="text-sm font-bold" style={{ color: 'var(--c-muted)' }}>{group._count?.students || 0} ta</span>
+                </div>
+                <div className="flex gap-1">
+                  <button onClick={() => openArchive(group)} className="p-2 rounded-xl transition-all"
+                    style={{ color: 'var(--c-muted)' }}
+                    onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(253, 203, 110, 0.1)'; (e.currentTarget as HTMLElement).style.color = 'var(--c-gold)' }}
+                    onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'transparent'; (e.currentTarget as HTMLElement).style.color = 'var(--c-muted)' }}>
+                    <History size={18} />
+                  </button>
+                  <button onClick={() => handleDeleteGroup(group.id)} className="p-2 rounded-xl transition-all"
+                    style={{ color: 'var(--c-muted)' }}
+                    onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(225, 112, 85, 0.1)'; (e.currentTarget as HTMLElement).style.color = 'var(--c-red)' }}
+                    onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'transparent'; (e.currentTarget as HTMLElement).style.color = 'var(--c-muted)' }}>
+                    <Trash2 size={18} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Name + Points */}
+              <div className="flex-1 flex flex-col items-center justify-center py-6">
+                <h3 className="text-lg font-black text-center mb-4 tracking-tight line-clamp-1" style={{ fontFamily: 'Syne, sans-serif' }}>{group.name}</h3>
+                <div className="relative">
+                  <div className="absolute inset-0 blur-3xl rounded-full" style={{ background: 'var(--c-accent)', opacity: 0.08 }} />
+                  <span className="relative text-6xl font-black tracking-tighter leading-none" style={{
+                    fontFamily: 'Syne, sans-serif',
+                    background: 'linear-gradient(180deg, #fff 30%, rgba(255,255,255,0.3) 100%)',
+                    WebkitBackgroundClip: 'text',
+                    WebkitTextFillColor: 'transparent',
+                  }}>
+                    {(group.totalGroupPoints || 0) + (group.totalPoints || 0)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="space-y-2.5 mt-4">
+                <div className="flex gap-2">
+                  <button onClick={() => { setPointAction({ type: 'plus', target: 'group', id: group.id }); setSelectedGroup(group); setShowPointModal(true) }}
+                    className="flex-1 py-3 rounded-2xl flex justify-center transition-all"
+                    style={{ background: 'rgba(0, 184, 148, 0.1)', color: 'var(--c-green)', border: '1px solid rgba(0, 184, 148, 0.15)' }}
+                    onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--c-green)'; (e.currentTarget as HTMLElement).style.color = '#fff' }}
+                    onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(0, 184, 148, 0.1)'; (e.currentTarget as HTMLElement).style.color = 'var(--c-green)' }}>
+                    <Plus size={20} />
+                  </button>
+                  <button onClick={() => { setPointAction({ type: 'minus', target: 'group', id: group.id }); setSelectedGroup(group); setShowPointModal(true) }}
+                    className="flex-1 py-3 rounded-2xl flex justify-center transition-all"
+                    style={{ background: 'rgba(225, 112, 85, 0.1)', color: 'var(--c-red)', border: '1px solid rgba(225, 112, 85, 0.15)' }}
+                    onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--c-red)'; (e.currentTarget as HTMLElement).style.color = '#fff' }}
+                    onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(225, 112, 85, 0.1)'; (e.currentTarget as HTMLElement).style.color = 'var(--c-red)' }}>
+                    <Minus size={20} />
+                  </button>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={() => openAddModal(group)}
+                    className="flex-[2] py-3 rounded-2xl text-xs font-black tracking-wider flex items-center justify-center gap-2 transition-all"
+                    style={{ background: 'var(--c-surface)', color: 'var(--c-muted)' }}
+                    onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--c-accent)'; (e.currentTarget as HTMLElement).style.color = '#fff' }}
+                    onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'var(--c-surface)'; (e.currentTarget as HTMLElement).style.color = 'var(--c-muted)' }}>
+                    <UserPlus size={15} /> Biriktirish
+                  </button>
+                  <button onClick={() => openMembersModal(group)}
+                    className="flex-1 py-3 rounded-2xl flex justify-center items-center transition-all"
+                    style={{ background: 'var(--c-surface)', color: 'var(--c-muted)' }}
+                    onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = 'var(--c-accent2)' }}
+                    onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = 'var(--c-muted)' }}>
+                    <UserCheck size={18} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </main>
+
+      {/* ===== POINT MODAL ===== */}
+      {showPointModal && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.9)', backdropFilter: 'blur(12px)' }}>
+          <div className="w-full max-w-xs rounded-[2.5rem] p-8 border animate-scale-in" style={{ background: 'var(--c-card)', borderColor: 'var(--c-border)' }}>
+            <p className="text-center text-xs font-black uppercase tracking-widest mb-4" style={{ color: pointAction.type === 'plus' ? 'var(--c-green)' : 'var(--c-red)' }}>
+              {pointAction.type === 'plus' ? "+ Ball qo'shish" : '— Ball ayirish'}
+            </p>
+            <input
+              autoFocus
+              type="number"
+              placeholder="0"
+              value={pointValue}
+              onChange={e => setPointValue(e.target.value)}
+              className="w-full bg-transparent text-center text-8xl font-black outline-none mb-4 placeholder:opacity-10"
+              style={{ fontFamily: 'Syne, sans-serif', color: 'var(--c-text)' }}
+            />
+            <input
+              type="text"
+              placeholder="Izoh (ixtiyoriy)"
+              value={pointDesc}
+              onChange={e => setPointDesc(e.target.value)}
+              className="w-full rounded-2xl px-4 py-3 text-sm outline-none mb-6 border"
+              style={{ background: 'var(--c-surface)', borderColor: 'var(--c-border)', color: 'var(--c-text)' }}
+            />
+            <div className="flex gap-3">
+              <button onClick={() => { setShowPointModal(false); setPointValue(''); setPointDesc('') }}
+                className="flex-1 py-3.5 rounded-2xl font-bold text-sm transition-all"
+                style={{ background: 'var(--c-surface)', color: 'var(--c-muted)' }}>
+                Bekor
+              </button>
+              <button onClick={handlePointSubmit}
+                className="flex-[2] py-3.5 rounded-2xl font-black uppercase tracking-widest text-sm text-white transition-all"
+                style={{
+                  background: pointAction.type === 'plus'
+                    ? 'linear-gradient(135deg, #00b894, #00cec9)'
+                    : 'linear-gradient(135deg, #e17055, #d63031)',
+                  boxShadow: pointAction.type === 'plus' ? '0 4px 20px rgba(0,184,148,0.3)' : '0 4px 20px rgba(225,112,85,0.3)'
+                }}>
+                Tasdiqlash
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== ADD STUDENTS MODAL ===== */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-[150] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(12px)' }}>
+          <div className="w-full max-w-md rounded-3xl border flex flex-col max-h-[85vh] animate-scale-in" style={{ background: 'var(--c-card)', borderColor: 'var(--c-border)' }}>
+            <div className="p-7 border-b flex justify-between items-center" style={{ borderColor: 'var(--c-border)' }}>
+              <div>
+                <h2 className="text-lg font-black" style={{ fontFamily: 'Syne, sans-serif' }}>O'quvchi biriktirish</h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--c-muted)' }}>{selectedGroup?.name} guruhiga</p>
+              </div>
+              <button onClick={() => setShowAddModal(false)} className="p-2 rounded-xl transition-all" style={{ color: 'var(--c-muted)' }}
+                onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--c-surface)' }}
+                onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'transparent' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-4 border-b" style={{ borderColor: 'var(--c-border)' }}>
+              <div className="relative">
+                <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2" style={{ color: 'var(--c-muted)' }} />
+                <input
+                  type="text"
+                  placeholder="Ism bo'yicha qidirish..."
+                  onChange={e => setSearchQuery(e.target.value)}
+                  className="w-full rounded-2xl py-3 pl-11 pr-4 text-sm outline-none border"
+                  style={{ background: 'var(--c-surface)', borderColor: 'var(--c-border)', color: 'var(--c-text)' }}
+                />
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-2 custom-scrollbar">
+              {students.filter(s => `${s.name} ${s.surname}`.toLowerCase().includes(searchQuery.toLowerCase())).map(s => (
+                <div key={s.id} onClick={() => setSelectedIds(prev => prev.includes(s.id) ? prev.filter(id => id !== s.id) : [...prev, s.id])}
+                  className="p-4 rounded-2xl border cursor-pointer transition-all flex items-center justify-between"
+                  style={{
+                    background: selectedIds.includes(s.id) ? 'rgba(108,92,231,0.08)' : 'var(--c-surface)',
+                    borderColor: selectedIds.includes(s.id) ? 'var(--c-accent)' : 'var(--c-border)',
+                  }}>
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm"
+                      style={{ background: selectedIds.includes(s.id) ? 'var(--c-accent)' : 'var(--c-card)', color: selectedIds.includes(s.id) ? '#fff' : 'var(--c-muted)' }}>
+                      {s.name[0]}
+                    </div>
+                    <span className="font-bold text-sm">{s.name} {s.surname}</span>
+                  </div>
+                  {selectedIds.includes(s.id) && <CheckCircle2 size={18} style={{ color: 'var(--c-accent)' }} />}
+                </div>
+              ))}
+              {students.length === 0 && (
+                <div className="text-center py-12">
+                  <Users size={36} className="mx-auto mb-3" style={{ color: 'var(--c-border)' }} />
+                  <p className="text-sm" style={{ color: 'var(--c-muted)' }}>Bo'sh o'quvchilar yo'q</p>
+                </div>
+              )}
+            </div>
+            <div className="p-6 border-t" style={{ borderColor: 'var(--c-border)' }}>
+              <button onClick={handleAssign} disabled={!selectedIds.length}
+                className="w-full py-4 rounded-2xl font-black uppercase tracking-wider text-sm text-white transition-all"
+                style={{
+                  background: selectedIds.length ? 'linear-gradient(135deg, var(--c-accent), #8b5cf6)' : 'var(--c-border)',
+                  boxShadow: selectedIds.length ? '0 4px 20px rgba(108,92,231,0.3)' : 'none',
+                  cursor: selectedIds.length ? 'pointer' : 'not-allowed'
+                }}>
+                Qo'shish ({selectedIds.length})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== MEMBERS MODAL ===== */}
+      {showMembersModal && (
+        <div className="fixed inset-0 z-[150] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(12px)' }}>
+          <div className="w-full max-w-md rounded-3xl border flex flex-col max-h-[80vh] animate-scale-in" style={{ background: 'var(--c-card)', borderColor: 'var(--c-border)' }}>
+            <div className="p-7 border-b flex justify-between items-center" style={{ borderColor: 'var(--c-border)' }}>
+              <div>
+                <h2 className="text-lg font-black" style={{ fontFamily: 'Syne, sans-serif' }}>{selectedGroup?.name}</h2>
+                <p className="text-xs font-black uppercase tracking-widest mt-1" style={{ color: 'var(--c-muted)' }}>Guruh a'zolari</p>
+              </div>
+              <button onClick={() => setShowMembersModal(false)} className="p-2 rounded-xl transition-all" style={{ color: 'var(--c-muted)' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
+              {students.map(s => (
+                <div key={s.id} className="flex items-center justify-between p-4 rounded-2xl border" style={{ background: 'var(--c-surface)', borderColor: 'var(--c-border)' }}>
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl flex items-center justify-center font-black text-sm"
+                      style={{ background: 'rgba(108,92,231,0.15)', color: 'var(--c-accent)' }}>
+                      {s.name[0]}
+                    </div>
+                    <div>
+                      <p className="font-bold text-sm">{s.name} {s.surname}</p>
+                      <p className="text-xs font-bold mt-0.5" style={{ color: 'var(--c-accent2)' }}>{s.totalPoints || 0} ball</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button onClick={() => { setPointAction({ type: 'plus', target: 'student', id: s.id }); setShowPointModal(true) }}
+                      className="p-2 rounded-xl transition-all" style={{ background: 'rgba(0,184,148,0.1)', color: 'var(--c-green)' }}>
+                      <Plus size={15} />
+                    </button>
+                    <button onClick={() => { setPointAction({ type: 'minus', target: 'student', id: s.id }); setShowPointModal(true) }}
+                      className="p-2 rounded-xl transition-all" style={{ background: 'rgba(225,112,85,0.1)', color: 'var(--c-red)' }}>
+                      <Minus size={15} />
+                    </button>
+                    <button onClick={() => handleRemoveFromGroup(s.id)} className="p-2 rounded-xl transition-all ml-1" style={{ color: 'var(--c-border)' }}
+                      onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = 'var(--c-red)' }}
+                      onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = 'var(--c-border)' }}>
+                      <X size={18} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {!students.length && (
+                <div className="text-center py-12">
+                  <Users size={36} className="mx-auto mb-3" style={{ color: 'var(--c-border)' }} />
+                  <p className="text-sm" style={{ color: 'var(--c-muted)' }}>Guruh bo'sh</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== ARCHIVE MODAL ===== */}
+      {showArchiveModal && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.9)', backdropFilter: 'blur(16px)' }}>
+          <div className="w-full max-w-2xl rounded-3xl border flex flex-col max-h-[85vh] animate-scale-in" style={{ background: 'var(--c-card)', borderColor: 'var(--c-border)' }}>
+            <div className="p-7 border-b flex justify-between items-center" style={{ borderColor: 'var(--c-border)' }}>
+              <div className="flex items-center gap-4">
+                <div className="w-10 h-10 rounded-2xl flex items-center justify-center" style={{ background: 'rgba(253,203,110,0.1)', color: 'var(--c-gold)' }}>
+                  <History size={20} />
+                </div>
+                <div>
+                  <h2 className="text-lg font-black" style={{ fontFamily: 'Syne, sans-serif' }}>{selectedGroup?.name}</h2>
+                  <p className="text-[10px] font-black uppercase tracking-widest mt-0.5" style={{ color: 'var(--c-muted)' }}>Ballar tarixi</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                {selectedLogIds.length > 0 && (
+                  <button onClick={() => cancelPointLogs(selectedLogIds)}
+                    className="flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-black uppercase tracking-wider text-white transition-all"
+                    style={{ background: 'var(--c-red)', boxShadow: '0 4px 16px rgba(225,112,85,0.3)' }}>
+                    <Trash2 size={13} /> O'chirish ({selectedLogIds.length})
+                  </button>
+                )}
+                <button onClick={() => { setShowArchiveModal(false); setSelectedLogIds([]) }}
+                  className="p-2.5 rounded-xl transition-all" style={{ color: 'var(--c-muted)' }}>
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+
+            {!logsLoading && logs.length > 0 && (
+              <div className="px-7 py-3 border-b flex items-center gap-3" style={{ borderColor: 'rgba(255,255,255,0.05)', background: 'rgba(255,255,255,0.02)' }}>
+                <div
+                  onClick={() => setSelectedLogIds(selectedLogIds.length === logs.length ? [] : logs.map(l => l.id))}
+                  className="w-5 h-5 rounded-md border-2 flex items-center justify-center cursor-pointer transition-all"
+                  style={{
+                    background: selectedLogIds.length === logs.length ? 'var(--c-gold)' : 'transparent',
+                    borderColor: selectedLogIds.length === logs.length ? 'var(--c-gold)' : 'var(--c-border)',
+                  }}>
+                  {selectedLogIds.length === logs.length && <Check size={12} strokeWidth={4} style={{ color: '#000' }} />}
+                </div>
+                <span className="text-xs font-black uppercase tracking-widest" style={{ color: 'var(--c-muted)' }}>Barchasini tanlash</span>
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
+              {logsLoading ? (
+                <div className="flex justify-center py-20">
+                  <Loader2 size={36} className="animate-spin" style={{ color: 'var(--c-gold)' }} />
+                </div>
+              ) : logs.length === 0 ? (
+                <div className="text-center py-20">
+                  <History size={40} className="mx-auto mb-4" style={{ color: 'var(--c-border)' }} />
+                  <p className="text-sm font-medium italic" style={{ color: 'var(--c-muted)' }}>Hozircha tarix bo'sh</p>
+                </div>
+              ) : logs.map(log => (
+                <div key={log.id} onClick={() => setSelectedLogIds(prev => prev.includes(log.id) ? prev.filter(i => i !== log.id) : [...prev, log.id])}
+                  className="rounded-2xl p-4 border flex items-center justify-between cursor-pointer transition-all group"
+                  style={{
+                    background: selectedLogIds.includes(log.id) ? 'rgba(253,203,110,0.05)' : 'var(--c-surface)',
+                    borderColor: selectedLogIds.includes(log.id) ? 'rgba(253,203,110,0.3)' : 'var(--c-border)',
+                  }}>
+                  <div className="flex items-center gap-4">
+                    <div className="w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-all"
+                      style={{
+                        background: selectedLogIds.includes(log.id) ? 'var(--c-gold)' : 'transparent',
+                        borderColor: selectedLogIds.includes(log.id) ? 'var(--c-gold)' : 'var(--c-border)',
+                      }}>
+                      {selectedLogIds.includes(log.id) && <Check size={11} strokeWidth={4} style={{ color: '#000' }} />}
+                    </div>
+                    <div className="w-12 h-12 rounded-2xl flex items-center justify-center font-black text-sm flex-shrink-0"
+                      style={{
+                        background: log.points > 0 ? 'rgba(0,184,148,0.1)' : 'rgba(225,112,85,0.1)',
+                        color: log.points > 0 ? 'var(--c-green)' : 'var(--c-red)',
+                      }}>
+                      {log.points > 0 ? `+${log.points}` : log.points}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-black text-sm" style={{ color: 'var(--c-accent2)' }}>
+                          {log.student ? `${log.student.name} ${log.student.surname}` : 'Guruhga'}
+                        </span>
+                        <span style={{ color: 'var(--c-border)' }}>/</span>
+                        <span className="text-sm font-medium" style={{ color: 'var(--c-muted)' }}>
+                          {log.teacher ? `${log.teacher.name} ${log.teacher.surname}` : ''}
+                        </span>
+                      </div>
+                      <p className="text-xs mt-0.5 italic line-clamp-1" style={{ color: 'var(--c-muted)' }}>"{log.description}"</p>
+                      <div className="flex items-center gap-1.5 mt-1" style={{ color: 'var(--c-border)' }}>
+                        <Calendar size={10} />
+                        <span className="text-[10px] font-bold">{new Date(log.createdAt).toLocaleString('uz-UZ')}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <button onClick={e => { e.stopPropagation(); cancelPointLogs(log.id) }}
+                    className="p-2.5 rounded-xl transition-all flex-shrink-0"
+                    style={{ color: 'var(--c-border)' }}
+                    onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(225,112,85,0.1)'; (e.currentTarget as HTMLElement).style.color = 'var(--c-red)' }}
+                    onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'transparent'; (e.currentTarget as HTMLElement).style.color = 'var(--c-border)' }}>
+                    <Trash2 size={18} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
