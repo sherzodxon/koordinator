@@ -49,3 +49,4 @@ npm start
 - ✅ Ko'p tanlash va bulk delete
 - ✅ Real-time statistika (guruhlar, o'quvchilar, jami ballar)
 # koordinator
+# koordinator
