@@ -1,0 +1,20 @@
+{
+  "name": "Hulkaroy",
+  "short_name": "Hulkaroy",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/img/h.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/img/h.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

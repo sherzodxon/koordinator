@@ -4,13 +4,19 @@ import { Toaster } from 'react-hot-toast'
 import Providers from '@/components/Providers'
 
 export const metadata: Metadata = {
-  title: 'EduPanel — Guruhlar Boshqaruvi',
+  title: 'Hulkaroy',
   description: 'Guruhlar va ballar boshqaruvi tizimi',
+  icons: {
+    icon: "./img/h.png",
+    shortcut: "./img/h.png",
+    apple: "./img/h.png",
+  },
+  manifest: "/manifest.json",
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="uz">
+    <html lang="en">
       <body className="noise grid-bg min-h-screen">
         <Providers>
           {children}
