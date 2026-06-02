@@ -65,6 +65,8 @@ export default function DashboardPage() {
   const [pointDesc, setPointDesc] = useState('')
   const [logs, setLogs] = useState<any[]>([])
   const [logsLoading, setLogsLoading] = useState(false)
+  const [limitLoading, setLimitLoading] = useState(false)
+
   const [selectedLogIds, setSelectedLogIds] = useState<number[]>([])
 
   const token = () => reduxToken || (typeof window !== 'undefined' ? localStorage.getItem('token') : null)
@@ -119,15 +121,72 @@ export default function DashboardPage() {
     }
   }
 
+  // ── Kunlik limit tekshiruvi ──────────────────────────────────────────
+  const DAILY_MAX_POINTS = 200   // bir o'quvchiga kuniga max ±200 ball
+  const DAILY_MAX_TIMES  = 3    // bir o'quvchiga kuniga max 3 marta
+
+  const isToday = (dateStr: string) => {
+    const d = new Date(dateStr)
+    const now = new Date()
+    return (
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth()    === now.getMonth()    &&
+      d.getDate()     === now.getDate()
+    )
+  }
+
+  const checkStudentDailyLimit = async (studentId: number, newPoints: number): Promise<boolean> => {
+    try {
+      // Barcha loglarni yuklash (groupId yo'q — student loglarini olish uchun)
+      const res = await axios.get(`${API_BASE_URL}/points/logs?studentId=${studentId}`, { headers: authHeader() })
+      const todayLogs: any[] = (res.data as any[]).filter((l: any) => isToday(l.createdAt))
+
+      // 1. Kunlik marta soni
+      if (todayLogs.length >= DAILY_MAX_TIMES) {
+        toast.error(`⛔ Bu o'quvchiga bugun allaqachon ${DAILY_MAX_TIMES} marta ball berilgan!`, { duration: 4000 })
+        return false
+      }
+
+      // 2. Kunlik yig'indi (mutlaq qiymat)
+      const todayTotal = todayLogs.reduce((sum: number, l: any) => sum + Math.abs(l.points), 0)
+      if (todayTotal + Math.abs(newPoints) > DAILY_MAX_POINTS) {
+        const remaining = DAILY_MAX_POINTS - todayTotal
+        toast.error(
+          remaining <= 0
+            ? `⛔ Bu o'quvchiga bugunlik ${DAILY_MAX_POINTS} ball limiti to'ldi!`
+            : `⛔ Bugun faqat ${remaining} ball qolgan (limit: ${DAILY_MAX_POINTS})`,
+          { duration: 4000 }
+        )
+        return false
+      }
+
+      return true
+    } catch {
+      // Agar log so'rovi ishlamasa — davom etamiz (backend o'zi cheklaydi)
+      return true
+    }
+  }
+  // ────────────────────────────────────────────────────────────────────
+
   const handlePointSubmit = async () => {
     if (!pointValue || Number(pointValue) <= 0) return toast.error('Ball miqdorini kiriting')
+
+    const finalPoints = pointAction.type === 'plus' ? Number(pointValue) : -Number(pointValue)
+
+    // O'quvchiga ball berishda kunlik limitni tekshir
+    if (pointAction.target === 'student' && pointAction.id) {
+      setLimitLoading(true)
+      const allowed = await checkStudentDailyLimit(pointAction.id, finalPoints)
+      setLimitLoading(false)
+      if (!allowed) return
+    }
+
     try {
-      const finalPoints = pointAction.type === 'plus' ? Number(pointValue) : -Number(pointValue)
       const payload: any = { points: finalPoints, description: pointDesc || "Hulkaroy tomonidan o'zgartirildi" }
       if (pointAction.target === 'group') payload.groupId = pointAction.id
       else payload.studentId = pointAction.id
       await axios.post(`${API_BASE_URL}/points/admin/adjust`, payload, { headers: authHeader() })
-      toast.success('Ball yozildi')
+      toast.success('Ball yozildi ✅')
       setShowPointModal(false)
       setPointValue('')
       setPointDesc('')
@@ -309,7 +368,7 @@ export default function DashboardPage() {
                   </div>
                   <span className="text-sm font-bold" style={{ color: 'var(--c-muted)' }}>{group._count?.students || 0} ta</span>
                 </div>
-                <div className="flex gap-1">
+                {/* <div className="flex gap-1">
                   <button
                     onClick={() => openArchive(group)}
                     className="p-2 rounded-xl transition-all"
@@ -328,7 +387,7 @@ export default function DashboardPage() {
                   >
                     <Trash2 size={17} />
                   </button>
-                </div>
+                </div> */}
               </div>
 
               {/* Name + Points */}
@@ -439,20 +498,32 @@ export default function DashboardPage() {
               placeholder="Izoh (ixtiyoriy)"
               value={pointDesc}
               onChange={e => setPointDesc(e.target.value)}
-              className="w-full rounded-2xl px-4 py-3 text-sm outline-none mb-6 border"
+              className="w-full rounded-2xl px-4 py-3 text-sm outline-none mb-4 border"
               style={{ background: 'var(--c-surface)', borderColor: 'var(--c-border)', color: 'var(--c-text)' }}
             />
+            {/* Limit info — faqat student uchun */}
+            {pointAction.target === 'student' && (
+              <div
+                className="flex items-center justify-between rounded-2xl px-4 py-2.5 mb-4 text-xs font-bold"
+                style={{ background: 'rgba(108,92,231,0.08)', border: '1px solid rgba(108,92,231,0.15)', color: 'var(--c-muted)' }}
+              >
+                <span>Kunlik limit</span>
+                <span style={{ color: 'var(--c-accent)' }}>Max {DAILY_MAX_TIMES} marta · Max {DAILY_MAX_POINTS} ball</span>
+              </div>
+            )}
             <div className="flex gap-3">
               <button
                 onClick={() => { setShowPointModal(false); setPointValue(''); setPointDesc('') }}
                 className="flex-1 py-3.5 rounded-2xl font-bold text-sm transition-all"
                 style={{ background: 'var(--c-surface)', color: 'var(--c-muted)' }}
+                disabled={limitLoading}
               >
                 Bekor
               </button>
               <button
                 onClick={handlePointSubmit}
-                className="flex-[2] py-3.5 rounded-2xl font-black uppercase tracking-widest text-sm text-white transition-all active:scale-95"
+                disabled={limitLoading}
+                className="flex-[2] py-3.5 rounded-2xl font-black uppercase tracking-widest text-sm text-white transition-all active:scale-95 flex items-center justify-center gap-2"
                 style={{
                   background: pointAction.type === 'plus'
                     ? 'linear-gradient(135deg, #00b894, #00cec9)'
@@ -460,9 +531,11 @@ export default function DashboardPage() {
                   boxShadow: pointAction.type === 'plus'
                     ? '0 4px 20px rgba(0,184,148,0.3)'
                     : '0 4px 20px rgba(225,112,85,0.3)',
+                  opacity: limitLoading ? 0.7 : 1,
                 }}
               >
-                Tasdiqlash
+                {limitLoading && <Loader2 size={16} className="animate-spin" />}
+                {limitLoading ? 'Tekshirilmoqda...' : 'Tasdiqlash'}
               </button>
             </div>
             <div className="h-safe-area-bottom sm:hidden" style={{ height: 'env(safe-area-inset-bottom)' }} />
